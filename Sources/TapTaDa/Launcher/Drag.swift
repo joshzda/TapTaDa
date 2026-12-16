@@ -9,6 +9,34 @@ struct BackgroundPress {
     var panning = false
 }
 
+struct DockTarget {
+    var contains: (CGPoint) -> Bool
+
+    init() {
+        // The inset includes empty space at both ends. Hit-test each point,
+        // but only look up the owning process when the window changes.
+        var lastHit: (number: Int, isDock: Bool)?
+        contains = { point in
+            let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+            if let lastHit, lastHit.number == number { return lastHit.isDock }
+            guard let id = CGWindowID(exactly: number), id != kCGNullWindowID,
+                  let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+                  let pid = info.first?[kCGWindowOwnerPID as String] as? pid_t else { return false }
+            let isDock = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock"
+            lastHit = (number, isDock)
+            return isDock
+        }
+    }
+
+    var begin: (Board, Application, CGPoint, NSEvent) -> Void = { board, app, point, event in
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { return }
+        let item = NSDraggingItem(pasteboardWriter: app.url as NSURL)
+        let rect = CGRect(x: point.x - 38, y: point.y - 38, width: 76, height: 76)
+        item.setDraggingFrame(rect, contents: NSWorkspace.shared.icon(forFile: app.path))
+        board.beginDraggingSession(with: [item], event: event, source: board)
+    }
+}
+
 final class DragState {
     struct Preview: Equatable {
         let location: Location
@@ -25,7 +53,10 @@ final class DragState {
     var target: String?
     var insert = 0
     var appendPage = false
+    var lastPageTurn: (folder: String?, edge: Int, settledAt: TimeInterval)?
     var awaitingFolderEntry = false
+    var reachedScreenEdge = false
+    var dockHover: (startX: CGFloat, event: NSEvent)?
     var last: CGPoint = .zero
     var preview: Preview?
     var timer: DispatchWorkItem?
@@ -39,14 +70,29 @@ final class DragState {
         self.snapshot = snapshot
     }
 
-    func schedule(_ key: String?, wait: Double = 0.53, action: @escaping () -> Void = {}) {
+    func follow(_ point: CGPoint) {
+        last = point
+        floating.setFrameOrigin(CGPoint(x: point.x - floating.iconRect.midX,
+                                        y: point.y - floating.iconRect.midY))
+    }
+
+    func pageTurnDelay(in folder: String?, edge: Int, now: TimeInterval = CACurrentMediaTime()) -> TimeInterval {
+        let firstDwell = 0.53
+        guard let turn = lastPageTurn, turn.folder == folder, turn.edge == edge else { return firstDwell }
+        // Briefly leaving and re-entering the edge must not shorten the pause.
+        return max(firstDwell, turn.settledAt + 1 - now)
+    }
+
+    func schedule(_ key: String?, wait: TimeInterval = 0, action: @escaping () -> Void = {}) {
         guard key != intent else { return }
         intent = key
         timer?.cancel()
+        timer = nil
         guard key != nil else { return }
         let timer = DispatchWorkItem { [weak self] in
             guard self?.intent == key else { return }
             self?.intent = nil
+            self?.timer = nil
             action()
         }
         self.timer = timer
@@ -146,6 +192,13 @@ extension Board: NSDraggingSource {
             return
         }
         if let drag = dragging {
+            // A release can carry the final movement into the Dock. Don't
+            // commit a stale grid or folder target before the handoff.
+            let overDock = point == drag.last ? drag.dockHover != nil : targetsSideDock(point, drag: drag)
+            if overDock {
+                cancelDrag(animated: true)
+                return
+            }
             if point != drag.last { preview(point) }
             finishDrag()
             return
@@ -169,15 +222,29 @@ extension Board: NSDraggingSource {
                   hypot(point.x - start.point.x, point.y - start.point.y) > 5 else { return }
             startDrag(index: start.index)
         }
-        if let drag = dragging, let app = library.applications[drag.id], isOverDock(point) {
-            let item = NSDraggingItem(pasteboardWriter: app.url as NSURL)
-            let rect = CGRect(x: point.x - 38, y: point.y - 38, width: 76, height: 76)
-            item.setDraggingFrame(rect, contents: NSWorkspace.shared.icon(forFile: app.path))
+        guard let drag = dragging else { return }
+        if screenInsets.bottom > 3 && point.y > bounds.height - screenInsets.bottom,
+           let app = library.applications[drag.id] {
             cancelDrag()
-            beginDraggingSession(with: [item], event: event, source: self)
+            dock.begin(self, app, point, event)
             return
         }
-        preview(point)
+        let overDock = targetsSideDock(point, drag: drag)
+        // Restart the dwell while crossing slowly. Allow jitter and movement
+        // along the row of Dock icons while choosing an insertion point.
+        if let hover = drag.dockHover, !overDock || abs(point.x - hover.startX) > 6 {
+            drag.dockHover = nil
+            drag.schedule(nil)
+        }
+        guard overDock else { preview(point); return }
+        drag.follow(point)
+        drag.dockHover = (drag.dockHover?.startX ?? point.x, event)
+        drag.schedule("dock", wait: 0.24) { [weak self, weak drag] in
+            guard let self, let drag, drag === self.dragging, let hover = drag.dockHover else { return }
+            self.cancelDrag()
+            guard let app = self.library.applications[drag.id] else { return }
+            self.dock.begin(self, app, drag.last, hover.event)
+        }
     }
 
     private func trackBackground(_ point: CGPoint, time: TimeInterval, released: Bool) {
@@ -204,10 +271,16 @@ extension Board: NSDraggingSource {
         }
     }
 
-    private func isOverDock(_ point: CGPoint) -> Bool {
-        (screenInsets.left > 3 && point.x < screenInsets.left) ||
-        (screenInsets.right > 3 && point.x > bounds.width - screenInsets.right) ||
-        (screenInsets.bottom > 3 && point.y > bounds.height - screenInsets.bottom)
+    private func targetsSideDock(_ point: CGPoint, drag: DragState) -> Bool {
+        let width = max(screenInsets.left, screenInsets.right)
+        guard width > 3, !drag.floating.folder else { return false }
+        let distance = screenInsets.left > screenInsets.right ? point.x : bounds.width - point.x
+        // Aim at the icons to enter the Dock. A small overshoot or pushing
+        // through to the physical edge (including the way back) still pages.
+        if distance <= width * 0.25 { drag.reachedScreenEdge = true }
+        if distance >= width { drag.reachedScreenEdge = false }
+        guard !drag.reachedScreenEdge, distance < width * 0.75, let window else { return false }
+        return dock.contains(window.convertPoint(toScreen: convert(point, to: nil)))
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -229,11 +302,17 @@ extension Board: NSDraggingSource {
         Motion.zoom(floating, from: 0.94, offset: offset, duration: 0.13, pivot: floating.iconCenter)
     }
 
+    private func pageTurnEdge(at x: CGFloat, drag: DragState) -> Int {
+        let fromLeft = x - (folder == nil ? screenInsets.left : pager.frame.minX)
+        let fromRight = (folder == nil ? bounds.width - screenInsets.right : pager.frame.maxX) - x
+        if fromLeft < 34 && (pager.page > 0 || drag.appendPage) { return -1 }
+        if fromRight < 34 && !drag.appendPage { return 1 }
+        return 0
+    }
+
     func preview(_ point: CGPoint) {
         guard let drag = dragging else { return }
-        drag.last = point
-        drag.floating.setFrameOrigin(CGPoint(x: point.x - drag.floating.iconRect.midX,
-                                             y: point.y - drag.floating.iconRect.midY))
+        drag.follow(point)
         if drag.awaitingFolderEntry {
             // The folder opens in the center of the display, possibly a long
             // way from its icon. An exit requires an actual entry first.
@@ -257,7 +336,9 @@ extension Board: NSDraggingSource {
         let same = location == drag.source && !drag.appendPage
         let gap = folder != nil && !same && !drag.appendPage ? min(drag.insert, ids.count) : nil
         let column = metrics.insertion(point, count: ids.count, keeping: gap)
-        drag.insert = max(0, column - ((same && column > drag.sourceIndex) ? 1 : 0))
+        // Reserve the last visible slot for a drop at the end of a full page.
+        let index = column - (same && column > drag.sourceIndex ? 1 : 0)
+        drag.insert = min(index, metrics.grid.capacity - 1)
         let previousTarget = drag.target
         drag.target = nil
         if folder == nil && library.applications[drag.id] != nil && !drag.appendPage,
@@ -271,15 +352,17 @@ extension Board: NSDraggingSource {
                 drag.insert = same && drag.sourceIndex < target ? target - 1 : target + 1
             }
         }
-        let left = folder == nil ? screenInsets.left : pager.frame.minX
-        let right = folder == nil ? bounds.width - screenInsets.right : pager.frame.maxX
-        let edge: Int = point.x < left + 34 ? -1 : (point.x > right - 34 ? 1 : 0)
+        let edge = pageTurnEdge(at: point.x, drag: drag)
         if edge != 0 {
-            drag.schedule("edge-\(edge)-\(pager.page)") { [weak self, weak drag] in
+            let wait = drag.pageTurnDelay(in: folder, edge: edge)
+            drag.schedule("edge-\(edge)-\(pager.page)", wait: wait) { [weak self, weak drag] in
                 guard let self, let drag, drag === self.dragging else { return }
                 let next = self.pager.page + edge
                 if drag.appendPage {
-                    if edge < 0 { drag.appendPage = false; self.pager.alphaValue = 1; self.updateDots() }
+                    guard edge < 0 else { return }
+                    drag.appendPage = false
+                    self.pager.alphaValue = 1
+                    self.updateDots()
                 } else if next >= 0 && next < self.pager.count {
                     self.turn(next)
                 } else if next == self.pager.count && !(same && ids.count == 1) {
@@ -287,6 +370,9 @@ extension Board: NSDraggingSource {
                     self.pager.alphaValue = 0
                     self.dots.show(next + 1, page: next, at: CGPoint(x: metrics.centerX, y: metrics.dotsY))
                 } else { return }
+                // Leave a full second to place the icon once the page is still.
+                let settledAt = CACurrentMediaTime() + self.pager.slideDuration
+                drag.lastPageTurn = (self.folder, edge, settledAt)
                 if drag.appendPage { return }
                 self.preview(drag.last)
             }
