@@ -5,7 +5,8 @@ private func color(_ hex: Int) -> NSColor {
             blue: CGFloat(hex & 255) / 255, alpha: 1)
 }
 
-private func square(x: CGFloat, y: CGFloat, size: CGFloat, radius: CGFloat) -> NSBezierPath {
+private func square(x: CGFloat, y: CGFloat, size: CGFloat, radius: CGFloat,
+                    rotation: CGFloat = 0) -> NSBezierPath {
     // Continuous corners taper into the straight edges of the grid.
     let result = NSBezierPath()
     let a = size / 2, b = a - radius * 1.47, c = a - radius * 0.19
@@ -19,7 +20,9 @@ private func square(x: CGFloat, y: CGFloat, size: CGFloat, radius: CGFloat) -> N
         result.curve(to: p(a, -b), controlPoint1: p(c, -a), controlPoint2: p(a, -c))
     }
     result.close()
-    result.transform(using: AffineTransform(translationByX: x, byY: y))
+    var transform = AffineTransform(translationByX: x, byY: y)
+    transform.rotate(byDegrees: rotation)
+    result.transform(using: transform)
     return result
 }
 
@@ -46,13 +49,28 @@ private func icon(_ pixels: Int) throws -> Data {
     plate.lineWidth = 3
     NSColor.white.withAlphaComponent(0.71).setStroke()
     plate.stroke()
-    let colors = [(0x91f650, 0x1dc64b), (0x71e8ff, 0x118bff), (0xff8c77, 0xff314c),
-                  (0xffca65, 0xff8616), (0x69a7ff, 0x3454df), (0xff86bd, 0xec3595),
-                  (0xff8789, 0xf22b2d), (0x7ff5d6, 0x13b898), (0xc294ff, 0x843de4)]
-    for (i, pair) in colors.enumerated() {
+    let colors = [[0x91f650, 0x1dc64b], [0x71e8ff, 0x118bff], [0xff8d77, 0xff645e, 0xff1e30],
+                  [0xffca65, 0xff8616], [0x69a7ff, 0x3454df], [0xff86bd, 0xec3595],
+                  [0xff8789, 0xf22b2d], [0x7ff5d6, 0x13b898], [0xc294ff, 0x843de4]]
+    for (i, stops) in colors.enumerated() {
+        // Keep the raised top-right tile centered so its outer margins stay even.
+        let raised = i == 2
         let cell = square(x: 512 + CGFloat(i % 3 - 1) * 218, y: 512 - CGFloat(i / 3 - 1) * 218,
-                          size: 172, radius: 39)
-        NSGradient(starting: color(pair.0), ending: color(pair.1))?.draw(in: cell, angle: -90)
+                          size: raised ? 196 : 172, radius: raised ? 44 : 39,
+                          rotation: raised ? -10 : 0)
+        if raised {
+            NSGraphicsContext.saveGraphicsState()
+            graphics.cgContext.translateBy(x: 0, y: -2)
+            let lift = NSShadow()
+            lift.shadowBlurRadius = CGFloat(pixels) * 0.02
+            lift.shadowOffset = .init(width: -CGFloat(pixels) * 0.004, height: -CGFloat(pixels) * 0.01)
+            lift.shadowColor = color(0x211b38).withAlphaComponent(0.44)
+            lift.set()
+            color(0xcf1621).setFill()
+            cell.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        NSGradient(colors: stops.map(color))?.draw(in: cell, angle: -90)
     }
     return rep.representation(using: .png, properties: [:])!
 }
