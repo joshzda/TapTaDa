@@ -1,10 +1,24 @@
-# TapTaDa
+<p align="center">
+  <img src="docs/images/taptada.png" width="96" height="96" alt="TapTaDa 应用图标">
+</p>
 
-**用熟悉的启动台布局，在 Mac 上查找、整理和打开应用。**
+<h1 align="center">TapTaDa</h1>
 
-A native macOS app launcher with paged grids, drag-and-drop folders, and Pinyin search. The interface is in Simplified Chinese.
+<p align="center">用熟悉的启动台布局，在 Mac 上查找、整理和打开应用。</p>
 
-[使用指南](docs/usage.md) · [参与开发](CONTRIBUTING.md) · [报告问题](https://github.com/joshzda/TapTaDa/issues/new/choose) · [MIT 许可](LICENSE)
+<p align="center">
+  A native macOS app launcher with paged grids, drag-and-drop folders, and Pinyin search.<br>
+  The interface is in Simplified Chinese.
+</p>
+
+<p align="center">
+  <a href="docs/usage.md">使用指南</a> ·
+  <a href="CONTRIBUTING.md">参与开发</a> ·
+  <a href="https://github.com/joshzda/TapTaDa/issues/new/choose">报告问题</a> ·
+  <a href="LICENSE">MIT 许可</a>
+</p>
+
+![TapTaDa 启动台首页，顶部是搜索栏，下方按七列排列常用应用和文件夹，底部显示分页圆点](docs/images/launcher.png)
 
 ## 为什么做 TapTaDa
 
