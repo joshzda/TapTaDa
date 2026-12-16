@@ -61,7 +61,7 @@ TAPTADA_PREVIEWS="$PWD/.build/previews" swift test -c release --filter 'RenderTe
 
 ## 版本规则
 
-`Resources/Info.plist` 是版本信息的唯一来源。正式版本从 `1.0.0` 开始，只有维护者明确要求发布时才调整正式版本号。开发、测试、打包和普通 PR 均保留当前正式版本号。
+`Resources/Info.plist` 是版本信息的唯一来源。向 `main` 提交 PR 时一并准备发布版本，在同一个 PR 中更新对外版本号和内部构建号。审核期间修改代码和合并后发布时沿用已准备的版本号，避免重复递增。日常开发、测试和打包保持版本不变。
 
 开发阶段可单独递增 `TapTaDaBeta` 整数，例如从 `1.0.0 beta 1` 到 `1.0.0 beta 2`。设置和“关于 TapTaDa”都会显示 beta 序号。首次正式发布时移除 `TapTaDaBeta`，保留 `1.0.0`，后续发布遵循下表。
 
