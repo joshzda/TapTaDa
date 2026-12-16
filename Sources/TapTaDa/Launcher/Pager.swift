@@ -139,6 +139,7 @@ final class Pager: Canvas {
     }
 
     var isSliding: Bool { abs(displayedOffset) > 1 }
+    var slideDuration: TimeInterval { strip.layer?.animation(forKey: slideKey)?.duration ?? 0 }
 
     func beginTracking(at time: TimeInterval? = nil) {
         let start = displayedOffset

@@ -34,6 +34,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
     var editing = false { didSet { if oldValue != editing { updateEditing() } } }
     var optionHeld = false { didSet { if oldValue != optionHeld { updateEditing() } } }
     var dragging: DragState?
+    var dock = DockTarget()
     var landing: (floating: Tile, destination: Tile)?
     var backgroundPress: BackgroundPress?
     var longPress: DispatchWorkItem?
