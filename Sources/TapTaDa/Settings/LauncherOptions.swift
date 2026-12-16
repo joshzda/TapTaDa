@@ -1,4 +1,5 @@
 import AppKit
+import TapTaDaCore
 
 enum AnimationSpeed: Int, CaseIterable {
     case standard, fast, off
@@ -30,19 +31,33 @@ enum CornerKey: Int, CaseIterable {
 final class LauncherOptions {
     static let shared = LauncherOptions()
 
-    static func importLegacySettings(_ legacy: [String: Any], into defaults: UserDefaults) {
-        guard !defaults.bool(forKey: "importedLegacySettings") else { return }
-        for key in ["keyBinding", "shortcut", "pinch", "showMenuBarIcon", "showDockIcon",
-                    "mainScreen", "firstPage", "animationSpeed", "corner", "cornerKey"] {
-            if let value = legacy[key], defaults.object(forKey: key) == nil {
-                defaults.set(value, forKey: key)
+    // Run before the first read of .shared. Prefer the last TapTaDa installation
+    // as a whole so a setting deliberately cleared there stays cleared.
+    static func migrateSettings(into defaults: UserDefaults,
+                                readDomain: (String) -> [String: Any]? = UserDefaults.standard.persistentDomain(forName:)) {
+        let marker = "migratedLauncherPreferences"
+        guard !defaults.bool(forKey: marker) else { return }
+        let previous = readDomain(Catalog.previousID)
+        let source = previous?.isEmpty == false ? previous : readDomain(Catalog.legacyID)
+        guard let source, !source.isEmpty else { return }
+
+        let position = "NSStatusItem Preferred Position "
+        for key in ["pinch", "showMenuBarIcon", "showDockIcon", "mainScreen", "firstPage",
+                    "animationSpeed", "corner", "cornerKey"] where defaults.object(forKey: key) == nil {
+            if let value = source[key] { defaults.set(value, forKey: key) }
+        }
+        // Both keys describe the same choice. Never let an old custom shortcut
+        // override a preset (including "off") selected in the destination.
+        if defaults.object(forKey: "keyBinding") == nil, defaults.object(forKey: "shortcut") == nil {
+            for key in ["keyBinding", "shortcut"] {
+                if let value = source[key] { defaults.set(value, forKey: key) }
             }
         }
-        let position = "NSStatusItem Preferred Position "
-        if let value = legacy[position + "Plano"], defaults.object(forKey: position + "TapTaDa") == nil {
+        if defaults.object(forKey: position + "TapTaDa") == nil,
+           let value = source[position + "TapTaDa"] ?? source[position + "Plano"] {
             defaults.set(value, forKey: position + "TapTaDa")
         }
-        defaults.set(true, forKey: "importedLegacySettings")
+        defaults.set(true, forKey: marker)
     }
 
     private let defaults: UserDefaults

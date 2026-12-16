@@ -6,12 +6,38 @@ A native macOS app launcher with paged grids, drag-and-drop folders, and Pinyin 
 
 [使用指南](docs/usage.md) · [参与开发](CONTRIBUTING.md) · [报告问题](https://github.com/joshzda/TapTaDa/issues/new/choose) · [MIT 许可](LICENSE)
 
+## 为什么做 TapTaDa
+
+升级到 macOS Tahoe 26 后，我用了很多年的启动台（Launchpad）不见了。找应用时，我开始更多地用“聚焦”搜索。可我经常记得一个应用的图标长什么样，甚至记得它在第几页、哪个文件夹里，偏偏想不起它叫什么。
+
+我还是喜欢以前那样，唤出启动台，翻到熟悉的那一页，看到图标就点开。所以我做了 TapTaDa。
+
 ## 能做什么
 
-- **沿用原来的布局** 首次启动时尝试只读导入系统 Launchpad 的分页、文件夹和图标顺序。没有可用数据时，自动扫描应用程序目录。
+- **自动读取原有布局** 首次启动且没有 TapTaDa 存档时，应用会尝试以只读方式从系统启动台导入分页、文件夹和图标顺序。如果无法导入，就扫描应用程序目录，生成新布局。
 - **键入即查** 按应用名称、文件名、拼音或首字母搜索。例如，输入 `xtsz` 可以找到“系统设置”。
 - **拖动整理** 轻扫触控板或拖动空白处翻页。拖着应用停在文件夹上方，等文件夹展开后再放到指定位置。
 - **按习惯唤出** 支持全局快捷键、程序坞、菜单栏和触发角。网格大小、显示器和动画速度都可调整。
+
+## 系统要求
+
+TapTaDa 是为升级到 **macOS Tahoe 26 或更高版本** 后，依然喜欢用启动台翻页找应用的人做的。
+
+如果你还在用 macOS 13、14 或 15，可以继续用系统自带的启动台。想保留原来的布局，建议在**升级前**先打开 TapTaDa，核对分页、文件夹和图标位置。首次导入后，系统启动台里的改动不会自动同步到 TapTaDa。
+
+- **最低系统版本** macOS Ventura 13.0。
+- **处理器** Apple 芯片（M1 及后续 M 系列，`arm64`）或 Intel 处理器（`x86_64`）。
+- **安装包** 两种架构共用一个通用 DMG（Universal 2）。在 Apple 芯片 Mac 上可原生运行，无需 Rosetta 2。
+
+## 从安装包运行
+
+从 [GitHub Releases](https://github.com/joshzda/TapTaDa/releases) 下载同一版本的 `.dmg` 和 `.dmg.sha256`，放在同一个文件夹中。在该文件夹中核对下载文件，以下以 `1.0.0` 为例。
+
+```sh
+shasum -a 256 -c TapTaDa-1.0.0.dmg.sha256
+```
+
+看到 `OK` 后打开 DMG，将 TapTaDa 拖到“应用程序”。校验值用于检查文件完整性。应用使用 Ad Hoc 临时签名，未经 Developer ID 签名或 Apple 公证，macOS 首次打开时可能会拦截。请只安装来源可信的文件。
 
 ## 从源码运行
 
@@ -24,7 +50,7 @@ cd TapTaDa
 open dist/macOS/TapTaDa.app
 ```
 
-构建脚本会生成适用于当前架构的应用包，使用本地临时签名，未经 Developer ID 签名和公证。要长期使用，可退出后将 `dist/macOS/TapTaDa.app` 复制到“应用程序”，再设置程序坞图标或登录时启动。
+上述命令默认只为当前架构构建应用包。本机有唯一可用的 Apple Development 身份时会自动签名，没有证书时首次构建使用临时签名。详见[本机开发签名](CONTRIBUTING.md#本机开发签名)。本地构建未经 Developer ID 签名和公证。要长期使用，可退出后将 `dist/macOS/TapTaDa.app` 复制到“应用程序”，再设置程序坞图标或登录时启动。
 
 ## 常用操作
 
@@ -38,7 +64,9 @@ open dist/macOS/TapTaDa.app
 
 ## 数据和兼容性
 
-布局、隐藏记录和图标保存在本机的 `~/Library/Application Support/TapTaDa/`。TapTaDa 独立保存后续调整，不会回写系统启动台数据库。**如果准备升级系统并保留旧布局，请先在旧系统上运行一次并[备份存档](docs/usage.md#备份与恢复)。**
+布局、隐藏记录和图标保存在本机的 `~/Library/Application Support/TapTaDa/`。TapTaDa 独立保存后续调整，不会回写系统启动台数据库。
+
+**备份需要手动复制存档。** TapTaDa 目前不支持在应用内导入或导出布局文件。要备份，请在“设置 → 应用管理”中点按“在访达中显示”，退出 TapTaDa 后复制整个存档文件夹。详见[备份与恢复](docs/usage.md#备份与恢复)。
 
 全局四指捏合使用非公开系统接口，默认关闭。动态壁纸可能显示为静态背景。详见[手势和兼容性](docs/usage.md#手势和兼容性)。本项目由社区独立开发，与 Apple 无隶属关系。
 

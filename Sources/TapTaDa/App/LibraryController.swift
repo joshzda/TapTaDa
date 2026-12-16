@@ -6,7 +6,7 @@ import TapTaDaCore
 final class LibraryController {
     private let io = DispatchQueue(label: "taptada.library", qos: .userInitiated)
     private let store: LayoutStorage
-    private var revision = 0
+    private var indexRevision = 0
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var delayedScan: DispatchWorkItem?
     private var lastScan: Date = .distantPast
@@ -76,11 +76,18 @@ final class LibraryController {
 
     func apply(_ layout: Library, save: Bool = true) {
         guard layout.valid else { errorHandler?(CocoaError(.fileReadCorruptFile)); return }
-        revision += 1
-        let sequence = revision
+        // Moving icons only changes tie-breaking order. Reuse normalized
+        // names and pinyin, even if the first full index is still in flight.
+        let reindex = !ready || library.applications != layout.applications || library.hidden != layout.hidden
+        if reindex {
+            indexRevision += 1
+            index = SearchIndex(layout, transliterate: false)
+        } else {
+            index.updateOrder(in: layout)
+        }
+        let sequence = indexRevision
         ready = true
         library = layout
-        index = SearchIndex(layout, transliterate: false)
         changed?()
         layoutUpdated?()
         io.async { [self] in
@@ -88,10 +95,12 @@ final class LibraryController {
                 do { try store.save(layout) }
                 catch { DispatchQueue.main.async { self.errorHandler?(error) } }
             }
+            guard reindex else { return }
             let full = SearchIndex(layout)
             DispatchQueue.main.async {
-                if sequence == self.revision {
+                if sequence == self.indexRevision {
                     self.index = full
+                    self.index.updateOrder(in: self.library)
                     self.indexed?()
                 }
             }

@@ -61,6 +61,11 @@ public struct LayoutStorage: Sendable {
 
     public func initial() throws -> Library {
         if let saved = load() { return saved }
+        // An unreadable or incompatible archive is not a first installation.
+        // Leave it intact instead of overwriting it with a fresh scan.
+        if let file = [current, previous, original].first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: file.path])
+        }
         if var imported = LaunchpadImport.read(archive: IconArchive(in: self)) {
             imported.reconcile(Catalog.scan(known: imported.applications), baseline: true)
             try save(imported, originalSnapshot: true)

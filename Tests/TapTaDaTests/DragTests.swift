@@ -4,6 +4,108 @@ import XCTest
 @testable import TapTaDaCore
 
 final class DragTests: XCTestCase {
+    @MainActor func testLastAppLeavesFolderForFullPreview() throws {
+        _ = NSApplication.shared
+        let store = try scratch()
+        let board = Board(model: LibraryController(store: store))
+        defer { board.model.flush(); try? FileManager.default.removeItem(at: store.directory) }
+        board.resize(to: CGSize(width: 1440, height: 900), insets: .init())
+        var data = sample(24)
+        let source = try XCTUnwrap(data.group("a1", with: "a0"))
+        let target = try XCTUnwrap(data.group("a3", with: "a2"))
+        for i in 4...10 { data.group("a\(i)", with: target) }
+        data.group("a1", with: target)
+        board.model.apply(data, save: false)
+        let tile = board.home.current[1]
+        let preview = tile.previewIDs
+        XCTAssertEqual(preview.count, 9)
+        board.openFolder(source)
+        board.startDrag(index: 0)
+        let floating = try XCTUnwrap(board.dragging?.floating)
+        board.preview(board.home.metrics.center(1))
+        board.finishDrag()
+        XCTAssertNil(board.library.folders[source])
+        XCTAssertEqual(board.library.location(of: "a0"), Location(target, 0))
+        XCTAssertTrue(board.home.current.first === tile)
+        if Motion.enabled { XCTAssertNotNil(floating.layer?.animation(forKey: "fade")) }
+        board.finishLanding()
+        XCTAssertNil(floating.superview)
+        XCTAssertEqual(tile.previewIDs, preview)
+        XCTAssertTrue(board.library.valid)
+    }
+
+    @MainActor func testDirectDropFollowsFolderAcrossRowAndNextDragEndsHandoff() throws {
+        _ = NSApplication.shared
+        let store = try scratch()
+        let board = Board(model: LibraryController(store: store))
+        defer { board.model.flush(); try? FileManager.default.removeItem(at: store.directory) }
+        board.resize(to: CGSize(width: 1440, height: 900), insets: .init())
+        var library = sample(80)
+        let id = try XCTUnwrap(library.group("a8", with: "a7"))
+        board.model.apply(library, save: false)
+        let folder = board.home.current[7]
+        let neighbor = board.home.current[9]
+        board.startDrag(index: 0)
+        let floating = try XCTUnwrap(board.dragging?.floating)
+        board.preview(board.home.metrics.center(7))
+        board.finishDrag()
+        XCTAssertNil(board.folder)
+        XCTAssertEqual(board.library.location(of: "a0"), Location(id, 0))
+        XCTAssertTrue(board.home.current[6] === folder)
+        XCTAssertTrue(board.home.current[8] === neighbor)
+        XCTAssertFalse(folder.target)
+        if Motion.enabled {
+            XCTAssertTrue(floating.superview === folder)
+            XCTAssertNotNil(folder.layer?.animation(forKey: Tile.insertionKey) as? CAAnimationGroup)
+            XCTAssertEqual(folder.previewIDs, ["a7", "a8"])
+        } else {
+            XCTAssertNil(floating.superview)
+        }
+        board.startDrag(index: 6)
+        XCTAssertNil(floating.superview)
+        XCTAssertEqual(folder.previewIDs, ["a7", "a8", "a0"])
+        board.cancelDrag()
+        XCTAssertTrue(board.home.current.allSatisfy { !$0.isHidden && $0.alphaValue == 1 })
+    }
+
+    @MainActor func testReleaseBeforeEnteringAndEscapeAfterLeavingFolder() throws {
+        _ = NSApplication.shared
+        let store = try scratch()
+        let board = Board(model: LibraryController(store: store))
+        defer { board.model.flush(); try? FileManager.default.removeItem(at: store.directory) }
+        board.resize(to: CGSize(width: 1512, height: 982), insets: .init())
+        var library = sample(16)
+        let id = try XCTUnwrap(library.group("a1", with: "a0"))
+        board.model.apply(library, save: false)
+        board.startDrag(index: 1)
+        board.preview(board.home.metrics.center(0))
+        try XCTUnwrap(board.dragging?.timer).perform()
+        let first = board.group.current[0]
+        XCTAssertTrue(try XCTUnwrap(board.dragging).awaitingFolderEntry)
+        board.finishDrag()
+        XCTAssertEqual(board.group.items, ["a0", "a1", "a2"])
+        XCTAssertTrue(first === board.group.current[0])
+        if Motion.enabled {
+            XCTAssertNotNil(board.group.layer?.animation(forKey: "zoom"))
+            XCTAssertTrue(board.landing?.destination === board.group.current[2])
+        }
+        let before = board.library
+        board.startDrag(index: 2)
+        XCTAssertNil(board.landing)
+        XCTAssertTrue(board.group.current[2].isHidden)
+        board.preview(CGPoint(x: 100, y: 80))
+        XCTAssertNil(board.folder)
+        XCTAssertFalse(board.home.current[0].previewIDs.contains("a2"))
+        board.escape()
+        XCTAssertNil(board.dragging)
+        XCTAssertEqual(board.folder, id)
+        XCTAssertEqual(board.library, before)
+        board.reset()
+        XCTAssertNil(board.landing)
+        XCTAssertTrue(board.home.current.allSatisfy { !$0.isHidden && !$0.target && $0.alphaValue == 1 })
+        XCTAssertEqual(board.home.current[0].previewIDs, ["a0", "a1", "a2"])
+    }
+
     @MainActor func testEnteringFolderThroughTopPaddingDoesNotShiftTheWholeRow() throws {
         _ = NSApplication.shared
         let board = Board(model: LibraryController())

@@ -72,7 +72,7 @@ public enum LaunchpadImport {
             guard let url else { return nil }
             let bundle = Bundle(url: url)?.bundleIdentifier ?? row.bundle
             var id = bundle.isEmpty ? url.path : bundle
-            guard id != Catalog.selfID, id != Catalog.legacyID else { return nil }
+            guard !Catalog.launcherIDs.contains(id) else { return nil }
             if let previous = result.applications[id] {
                 if previous.path == url.path { return nil }
                 id += "|" + url.path

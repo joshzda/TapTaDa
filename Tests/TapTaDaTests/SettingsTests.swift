@@ -102,7 +102,7 @@ final class SettingsTests: XCTestCase {
             "showDockIcon": true, "showMenuBarIcon": true, "keyBinding": try JSONEncoder().encode(KeyBinding.f4),
             "NSStatusItem Preferred Position Plano": 124, "unrelated": true
         ]
-        LauncherOptions.importLegacySettings(old, into: defaults)
+        LauncherOptions.migrateSettings(into: defaults) { $0 == Catalog.legacyID ? old : nil }
         let options = LauncherOptions(defaults: defaults)
         XCTAssertFalse(options.showDockIcon)
         XCTAssertTrue(options.showMenuBarIcon)
@@ -110,8 +110,61 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(defaults.integer(forKey: "NSStatusItem Preferred Position TapTaDa"), 124)
         XCTAssertNil(defaults.object(forKey: "unrelated"))
         defaults.removeObject(forKey: "keyBinding")
-        LauncherOptions.importLegacySettings(old, into: defaults)
+        LauncherOptions.migrateSettings(into: defaults) { $0 == Catalog.legacyID ? old : nil }
         XCTAssertNil(defaults.object(forKey: "keyBinding"))
+    }
+
+    func testBundleIDUpgradeKeepsCurrentSettingsAcrossRelaunches() throws {
+        let name = "taptada.migration.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let position = "NSStatusItem Preferred Position TapTaDa"
+        let previous: [String: Any] = [
+            "importedLegacySettings": true, "keyBinding": try JSONEncoder().encode(KeyBinding.f4),
+            "showDockIcon": false, "showMenuBarIcon": true, "pinch": true, "firstPage": true,
+            "mainScreen": true, "animationSpeed": 1, "corner": 2, "cornerKey": 4, position: 81,
+            "unknown": "do not copy"
+        ]
+        LauncherOptions.migrateSettings(into: defaults) { id in
+            XCTAssertEqual(id, "local.taptada.launcher")
+            return previous
+        }
+        let saved = LauncherOptions(defaults: defaults)
+        XCTAssertTrue(saved.firstPage && saved.mainScreen && saved.showMenuBarIcon)
+        XCTAssertFalse(saved.showDockIcon)
+        XCTAssertEqual(saved.animation, .fast)
+        XCTAssertEqual(saved.corner, .upperRight)
+        XCTAssertEqual(saved.modifier, .command)
+        XCTAssertTrue(defaults.bool(forKey: "pinch"))
+        XCTAssertEqual(defaults.integer(forKey: position), 81)
+        XCTAssertEqual(KeyBinding.saved(in: defaults), .f4)
+        XCTAssertNil(defaults.object(forKey: "unknown"))
+        XCTAssertNil(defaults.object(forKey: "importedLegacySettings"))
+
+        saved.animation = .off
+        saved.showMenuBarIcon = false
+        defaults.removeObject(forKey: "keyBinding")
+        let relaunched = try XCTUnwrap(UserDefaults(suiteName: name))
+        LauncherOptions.migrateSettings(into: relaunched) { _ in
+            XCTFail("Updates must not reapply the old preferences")
+            return previous
+        }
+        XCTAssertEqual(LauncherOptions(defaults: relaunched).animation, .off)
+        XCTAssertFalse(LauncherOptions(defaults: relaunched).showMenuBarIcon)
+        XCTAssertEqual(KeyBinding.saved(in: relaunched), .optionSpace)
+    }
+
+    func testMigrationRespectsDisabledShortcutAndDoesNotResurrectPlanoValues() throws {
+        let name = "taptada.migration.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(4, forKey: "shortcut")
+        let binding = try JSONEncoder().encode(KeyBinding.f4)
+        LauncherOptions.migrateSettings(into: defaults) { id in
+            id == Catalog.previousID ? ["keyBinding": binding] : ["pinch": true]
+        }
+        XCTAssertEqual(KeyBinding.saved(in: defaults), .disabled)
+        XCTAssertNil(defaults.object(forKey: "pinch"))
     }
 
     func testOptionsAndCornersOnSecondaryScreen() {
@@ -207,6 +260,18 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(custom.item(withTitle: "登录时启动")?.state, .off)
     }
 
+    func testBetaNumberIsIndependentOfReleaseAndBuildVersions() {
+        var info: [String: Any] = ["CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "42"]
+        XCTAssertEqual(AppVersion.displayName(from: info), "1.0.0")
+        info["TapTaDaBeta"] = 1
+        XCTAssertEqual(AppVersion.displayName(from: info), "1.0.0 beta 1")
+        info["TapTaDaBeta"] = 2
+        XCTAssertEqual(AppVersion.displayName(from: info), "1.0.0 beta 2")
+        info["TapTaDaBeta"] = nil
+        XCTAssertEqual(AppVersion.displayName(from: info), "1.0.0")
+        XCTAssertEqual(AppVersion.displayName(from: nil), "开发版")
+    }
+
     @MainActor func testSettingsSections() throws {
         _ = NSApplication.shared
         let model = LibraryController()
@@ -218,7 +283,17 @@ final class SettingsTests: XCTestCase {
         let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/Info.plist")
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any]
-        let version = try XCTUnwrap(info?["CFBundleShortVersionString"] as? String)
+        XCTAssertEqual(info?["CFBundleIdentifier"] as? String, Catalog.selfID)
+        XCTAssertEqual(Catalog.selfID, "com.joshzda.taptada")
+        let release = try XCTUnwrap(info?["CFBundleShortVersionString"] as? String)
+        let version = AppVersion.displayName(from: info)
+        if let beta = info?["TapTaDaBeta"] {
+            let number = try XCTUnwrap(beta as? Int)
+            XCTAssertGreaterThan(number, 0)
+            XCTAssertEqual(version, "\(release) beta \(number)")
+        } else {
+            XCTAssertEqual(version, release)
+        }
         let settings = Preferences(model: model, shortcut: Shortcut(), corner: HotCorner(), version: version)
         settings.update()
         let body = try XCTUnwrap(settings.window.contentView)

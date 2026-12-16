@@ -1,8 +1,11 @@
 import Foundation
 
 public enum Catalog {
-    public static let selfID = "local.taptada.launcher"
+    public static let selfID = "com.joshzda.taptada"
+    public static let previousID = "local.taptada.launcher"
     public static let legacyID = "local.plano.launcher"
+    static let launcherIDs: Set<String> = [selfID, previousID, legacyID]
+
     public static var roots: [URL] {
         [URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: "/Applications"),
          FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
@@ -18,12 +21,12 @@ public enum Catalog {
         let fm = FileManager.default
         var result = [String: Application]()
         var byPath = [String: String]()
-        for var item in known.values where item.id != selfID && item.id != legacyID && fm.fileExists(atPath: item.path) {
+        for var item in known.values where !launcherIDs.contains(item.id) && fm.fileExists(atPath: item.path) {
             item.modified = timestamp(item.url)
             result[item.id] = item
             byPath[item.path] = item.id
         }
-        let blocked = Set([selfID, legacyID, "com.apple.launchpad.launcher", "com.apple.apps.launcher"])
+        let blocked = launcherIDs.union(["com.apple.launchpad.launcher", "com.apple.apps.launcher"])
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
         func collect(_ directory: URL, depth: Int) {
             guard let children = try? fm.contentsOfDirectory(at: directory,

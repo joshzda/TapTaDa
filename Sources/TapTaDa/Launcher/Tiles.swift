@@ -16,22 +16,32 @@ enum Motion {
         LauncherOptions.shared.animation != .off && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
     static func duration(_ standard: Double) -> Double { standard * LauncherOptions.shared.animation.factor }
-    static func animate(_ seconds: Double, _ changes: @escaping () -> Void,
-                        finished: (() -> Void)? = nil) {
-        guard enabled else { changes(); finished?(); return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration(seconds)
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.20, 0.72, 0.20, 1)
-            context.allowsImplicitAnimation = true
-            changes()
-        } completionHandler: { finished?() }
+
+    static func preferDisplayRate(_ animation: CAAnimation, on view: NSView) {
+        guard let screen = view.window?.screen, screen.maximumFramesPerSecond > 60 else { return }
+        let rate = Float(screen.maximumFramesPerSecond)
+        animation.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: rate, preferred: rate)
+    }
+
+    static func fade(_ view: NSView, visible: Bool, duration: Double) {
+        guard enabled, let layer = view.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        let current = layer.animation(forKey: "fade") == nil ? nil : layer.presentation()?.opacity
+        fade.fromValue = current ?? (visible ? 0 : layer.opacity)
+        fade.toValue = visible ? layer.opacity : 0
+        fade.duration = self.duration(duration)
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        fade.isRemovedOnCompletion = visible
+        fade.fillMode = .forwards
+        preferDisplayRate(fade, on: view)
+        layer.add(fade, forKey: "fade")
     }
 
     /// AppKit owns the backing layer's anchor (often 0,0). Translate the
     /// transform around the icon's centre without changing the view's frame.
-    static func centered(_ transform: CATransform3D, on layer: CALayer) -> CATransform3D {
-        let x = layer.bounds.width * (0.5 - layer.anchorPoint.x)
-        let y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
+    static func centered(_ transform: CATransform3D, on layer: CALayer, pivot: CGPoint? = nil) -> CATransform3D {
+        let x = (pivot?.x ?? layer.bounds.midX) - layer.bounds.width * layer.anchorPoint.x
+        let y = (pivot?.y ?? layer.bounds.midY) - layer.bounds.height * layer.anchorPoint.y
         var result = transform
         result.m41 += x - x * transform.m11 - y * transform.m21
         result.m42 += y - x * transform.m12 - y * transform.m22
@@ -39,21 +49,26 @@ enum Motion {
     }
 
     static func zoom(_ view: NSView, from: CGFloat, to: CGFloat = 1,
-                     offset: CGPoint = .zero, destination: CGPoint = .zero, duration: Double = 0.22) {
+                     offset: CGPoint = .zero, destination: CGPoint = .zero, duration: Double = 0.22,
+                     pivot: CGPoint? = nil) {
         guard enabled, let layer = view.layer else { return }
         func transform(_ scale: CGFloat, _ shift: CGPoint) -> CATransform3D {
             var t = CATransform3DMakeScale(scale, scale, 1)
             t.m41 = shift.x
             t.m42 = shift.y
-            return centered(t, on: layer)
+            return centered(t, on: layer, pivot: pivot)
         }
         let anim = CABasicAnimation(keyPath: "transform")
-        anim.fromValue = transform(from, offset)
+        let current = layer.animation(forKey: "zoom") == nil ? nil : layer.presentation()?.transform
+        anim.fromValue = current ?? transform(from, offset)
         anim.toValue = transform(to, destination)
         anim.duration = self.duration(duration)
-        anim.isRemovedOnCompletion = to == 1
+        anim.isRemovedOnCompletion = to == 1 && destination == .zero
         anim.fillMode = .forwards
-        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.20, 0.72, 0.20, 1)
+        anim.timingFunction = to < 1
+            ? CAMediaTimingFunction(controlPoints: 0.28, 0.22, 0.30, 1)
+            : CAMediaTimingFunction(controlPoints: 0.24, 0.68, 0.25, 1)
+        preferDisplayRate(anim, on: view)
         layer.add(anim, forKey: "zoom")
     }
 }
@@ -66,10 +81,23 @@ final class Tile: Canvas {
     let folder: Bool
     private let iconSize: CGFloat
     private let fontSize: CGFloat
-    private var images: [Int: NSImage] = [:]
+    private var images: [String: NSImage] = [:]
+    private lazy var halo: CALayer = {
+        let ring = CALayer()
+        ring.frame = iconRect.insetBy(dx: -4, dy: -4)
+        ring.cornerRadius = iconSize * 0.21
+        ring.cornerCurve = .continuous
+        ring.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        ring.borderColor = NSColor.white.withAlphaComponent(0.34).cgColor
+        ring.borderWidth = 1
+        ring.opacity = 0
+        layer?.addSublayer(ring)
+        return ring
+    }()
+    private(set) var previewIDs: [String] = []
     var highlighted = false { didSet { if oldValue != highlighted { needsDisplay = true } } }
     var pressed = false { didSet { if oldValue != pressed { needsDisplay = true } } }
-    var target = false { didSet { if oldValue != target { needsDisplay = true } } }
+    var target = false { didSet { if oldValue != target { updateTarget() } } }
     var showRemove = false { didSet { if oldValue != showRemove { needsDisplay = true } } }
     var activate: (() -> Void)?
 
@@ -81,17 +109,27 @@ final class Tile: Canvas {
         iconSize = metrics.icon
         fontSize = metrics.text
         super.init(frame: metrics.tile(index))
+        clipsToBounds = false
         setAccessibilityElement(true)
         setAccessibilityLabel(title)
         setAccessibilityRole(.button)
         setAccessibilityRoleDescription(folder ? "文件夹" : "应用")
         toolTip = title.count > 14 ? title : nil
-        let items = group.map { Array($0.pages.joined().prefix(9)) } ?? [id]
-        for (i, key) in items.enumerated() {
+        updatePreview(library)
+    }
+
+    func updatePreview(_ library: Library, excluding dragged: String? = nil) {
+        let items = library.folders[id].map { Array($0.pages.joined().lazy.filter { $0 != dragged }.prefix(9)) } ?? [id]
+        guard items != previewIDs else { return }
+        previewIDs = items
+        images = images.filter { items.contains($0.key) }
+        needsDisplay = true
+        for key in items where images[key] == nil {
             if let app = library.applications[key] {
                 Artwork.shared.fetch(app) { [weak self] image in
-                    self?.images[i] = image
-                    self?.needsDisplay = true
+                    guard let self, self.previewIDs.contains(key) else { return }
+                    self.images[key] = image
+                    self.needsDisplay = true
                 }
             }
         }
@@ -102,6 +140,35 @@ final class Tile: Canvas {
 
     var iconRect: CGRect {
         CGRect(x: ((bounds.width - iconSize) / 2).rounded(), y: 5, width: iconSize, height: iconSize)
+    }
+
+    var iconCenter: CGPoint { CGPoint(x: iconRect.midX, y: iconRect.midY) }
+
+    func miniRect(_ index: Int) -> CGRect {
+        let visible = iconRect.insetBy(dx: iconSize * 0.104, dy: iconSize * 0.104)
+        let mini = visible.width * 0.211
+        let step = visible.width * 0.268
+        return CGRect(x: visible.midX + CGFloat(index % 3 - 1) * step - mini / 2,
+                      y: visible.midY + CGFloat(index / 3 - 1) * step - mini / 2,
+                      width: mini, height: mini)
+    }
+
+    private func updateTarget() {
+        // The highlight can reverse repeatedly without redrawing the icon
+        // or crossfading the incoming tile with the folder contents.
+        let start = halo.presentation()?.opacity ?? halo.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        halo.opacity = target ? 1 : 0
+        CATransaction.commit()
+        halo.removeAnimation(forKey: "target")
+        guard Motion.enabled, start != halo.opacity else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = start
+        fade.toValue = halo.opacity
+        fade.duration = Motion.duration(target ? 0.12 : 0.09)
+        Motion.preferDisplayRate(fade, on: self)
+        halo.add(fade, forKey: "target")
     }
 
     var badge: CGRect {
@@ -150,6 +217,7 @@ final class Tile: Canvas {
         animation.duration = duration
         animation.beginTime = layer.convertTime(time, from: nil) + (previous == nil ? delay : 0)
         animation.fillMode = .backwards
+        Motion.preferDisplayRate(animation, on: self)
         layer.add(animation, forKey: Self.insertionKey)
     }
 
@@ -191,26 +259,20 @@ final class Tile: Canvas {
         let rect = iconRect
         let visible = rect.insetBy(dx: iconSize * 0.104, dy: iconSize * 0.104)
         NSGraphicsContext.current?.imageInterpolation = .high
-        if highlighted || target {
-            let d = target ? -4.0 : 0.0
-            let halo = NSBezierPath(roundedRect: rect.insetBy(dx: d, dy: d), xRadius: iconSize * 0.2, yRadius: iconSize * 0.2)
-            NSColor.white.withAlphaComponent(target ? 0.4 : 0.23).setFill()
-            halo.fill()
+        if highlighted {
+            NSColor.white.withAlphaComponent(0.23).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: iconSize * 0.2, yRadius: iconSize * 0.2).fill()
         }
         if folder {
             let radius = visible.width * 0.185
             let box = NSBezierPath(roundedRect: visible, xRadius: radius, yRadius: radius)
             NSColor.white.withAlphaComponent(pressed ? 0.33 : 0.52).setFill()
             box.fill()
-            let mini = visible.width * 0.211
-            let step = visible.width * 0.268
-            for (i, image) in images {
-                let x = visible.midX + CGFloat(i % 3 - 1) * step - mini / 2
-                let y = visible.midY + CGFloat(i / 3 - 1) * step - mini / 2
-                image.draw(in: CGRect(x: x, y: y, width: mini, height: mini), from: .zero,
-                           operation: .sourceOver, fraction: pressed ? 0.68 : 1, respectFlipped: true, hints: nil)
+            for (i, key) in previewIDs.enumerated() {
+                images[key]?.draw(in: miniRect(i), from: .zero, operation: .sourceOver,
+                                  fraction: pressed ? 0.68 : 1, respectFlipped: true, hints: nil)
             }
-        } else if let image = images[0] {
+        } else if let image = images[id] {
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             if id == "com.apple.iCal" { drawDate(in: visible) }
             if pressed {

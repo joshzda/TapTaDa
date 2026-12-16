@@ -1,15 +1,14 @@
 import Foundation
 
 public struct SearchIndex: Sendable {
-    private struct Entry: Sendable {
-        let id: String
-        let keys: [String]
-        let order: Int
-    }
-    private let entries: [Entry]
+    private var order: [String]
+    private let keysByID: [String: [String]]
+
     public init(_ library: Library, transliterate: Bool = true) {
-        entries = library.visibleApps.enumerated().compactMap { order, id in
-            guard let app = library.applications[id] else { return nil }
+        order = library.visibleApps
+        var entries = [String: [String]]()
+        for id in order {
+            guard let app = library.applications[id] else { continue }
             let file = app.url.deletingPathExtension().lastPathComponent
             var keys = [Self.normalize(app.name), Self.normalize(file)]
             if transliterate && app.name.unicodeScalars.contains(where: { $0.properties.isIdeographic }),
@@ -17,8 +16,14 @@ public struct SearchIndex: Sendable {
                 let initials = latin.split(separator: " ").compactMap(\.first)
                 keys += [Self.normalize(latin), Self.normalize(String(initials))]
             }
-            return Entry(id: id, keys: keys, order: order)
+            entries[id] = keys
         }
+        keysByID = entries
+    }
+
+    /// Only for layouts with the same visible applications and metadata.
+    public mutating func updateOrder(in library: Library) {
+        order = library.visibleApps
     }
 
     private static func normalize(_ value: String) -> String {
@@ -30,17 +35,18 @@ public struct SearchIndex: Sendable {
     public func matches(_ text: String) -> [String] {
         let query = Self.normalize(text)
         guard !query.isEmpty else { return [] }
-        var hits: [(score: Int, entry: Entry)] = []
-        for entry in entries {
+        var hits: [(score: Int, rank: Int, id: String)] = []
+        for (rank, id) in order.enumerated() {
+            guard let keys = keysByID[id] else { continue }
             var score = Int.max
-            for (n, key) in entry.keys.enumerated() {
+            for (n, key) in keys.enumerated() {
                 if key == query { score = min(score, n) }
                 else if key.hasPrefix(query) { score = min(score, 4 + n) }
                 else if key.contains(query) { score = min(score, 8 + n) }
             }
-            if score != Int.max { hits.append((score, entry)) }
+            if score != Int.max { hits.append((score, rank, id)) }
         }
-        hits.sort { ($0.score, $0.entry.order) < ($1.score, $1.entry.order) }
-        return hits.map(\.entry.id)
+        hits.sort { ($0.score, $0.rank) < ($1.score, $1.rank) }
+        return hits.map(\.id)
     }
 }

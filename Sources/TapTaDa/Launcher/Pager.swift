@@ -27,8 +27,19 @@ final class Pager: Canvas {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ pages: [[String]], at page: Int, metrics: GridMetrics, library: Library) {
-        reset()
+    func configure(_ pages: [[String]], at page: Int, metrics: GridMetrics, library: Library,
+                   dropping: String? = nil) {
+        // Drops only change membership and order. Keep the actual layers,
+        // including in-flight row wraps, instead of rasterizing three pages.
+        var reusable = [String: Tile]()
+        let previous = dropping != nil && self.page == page ? Set(items) : []
+        if dropping != nil {
+            reusable = Dictionary(uniqueKeysWithValues: tiles.values.joined().map { ($0.id, $0) })
+            tiles.removeAll(keepingCapacity: true)
+            if self.page != page { cancelGesture() }
+        } else {
+            reset()
+        }
         self.pages = pages
         self.library = library
         self.metrics = metrics
@@ -43,7 +54,7 @@ final class Pager: Canvas {
         }
         strip.frame = CGRect(x: -CGFloat(self.page) * bounds.width, y: 0,
                              width: bounds.width * CGFloat(max(1, count)), height: bounds.height)
-        mount()
+        mount(reusing: reusable, dropping: dropping, previous: previous)
     }
 
     func reset() {
@@ -72,8 +83,10 @@ final class Pager: Canvas {
         mount(reusing: reusable)
     }
 
-    private func mount(reusing existing: [String: Tile] = [:], adjacent: Bool = true) {
+    private func mount(reusing existing: [String: Tile] = [:], adjacent: Bool = true,
+                       dropping: String? = nil, previous: Set<String> = []) {
         var reusable = existing
+        let now = CACurrentMediaTime()
         if adjacent {
             for p in Array(tiles.keys) where abs(p - page) > 1 {
                 for tile in tiles.removeValue(forKey: p) ?? [] { tile.removeFromSuperview() }
@@ -83,14 +96,28 @@ final class Pager: Canvas {
         for p in needed where pages.indices.contains(p) && tiles[p] == nil {
             tiles[p] = pages[p].enumerated().map { index, id in
                 let tile: Tile
+                let frame = tileFrame(index, page: p)
                 if let cached = reusable.removeValue(forKey: id) {
                     tile = cached
+                    if let dropping {
+                        tile.isHidden = false
+                        tile.target = false
+                        if tile.folder { tile.updatePreview(library) }
+                        if p == page, previous.contains(id), id != dropping {
+                            if tile.frame != frame {
+                                tile.makeRoom(in: frame, pitch: metrics.pitchX, at: now, delay: 0)
+                            }
+                            return tile
+                        }
+                        tile.layer?.removeAnimation(forKey: Tile.insertionKey)
+                        if p != page { tile.jiggle(false); tile.showRemove = false }
+                    }
                 } else {
                     tile = Tile(id, library: library, metrics: metrics, index: index)
                     tile.activate = { [weak self] in self?.activate?(id) }
                     strip.addSubview(tile)
                 }
-                tile.frame = tileFrame(index, page: p)
+                tile.frame = frame
                 return tile
             }
         }
@@ -168,10 +195,7 @@ final class Pager: Canvas {
             slide.duration = Motion.duration(0.12 + 0.27 * sqrt(fraction))
             slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.24, 0.1872, 0.67, 1)
         }
-        if let screen = window?.screen, screen.maximumFramesPerSecond > 60 {
-            let rate = Float(screen.maximumFramesPerSecond)
-            slide.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: rate, preferred: rate)
-        }
+        Motion.preferDisplayRate(slide, on: self)
         CATransaction.begin()
         if count > 2 {
             let generation = slideGeneration

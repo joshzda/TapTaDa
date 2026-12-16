@@ -64,13 +64,23 @@ extension Board: NSDraggingSource {
         for tile in pager.current { tile.pressed = false }
     }
 
-    func cancelDrag() {
+    func cancelDrag(animated: Bool = false) {
         pager.alphaValue = 1
         endPress()
         guard let drag = dragging else { return }
         drag.timer?.cancel()
-        drag.floating.removeFromSuperview()
         dragging = nil
+        if animated, Motion.enabled, library == drag.snapshot {
+            if folder != drag.source.folder { closeFolder() }
+            layoutDrop(drag.id, at: drag.source)
+            if let source = drag.source.folder, folder != source {
+                openFolder(source)
+                turn(drag.source.page, animated: false)
+            }
+            land(drag, on: drag.id)
+            return
+        }
+        drag.floating.removeFromSuperview()
         folder = drag.source.folder
         reload()
         turn(drag.source.page, animated: false)
@@ -85,6 +95,7 @@ extension Board: NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
+        finishLanding()
         if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
         let point = mousePoint(event)
         if folderName.currentEditor() != nil {
@@ -204,13 +215,18 @@ extension Board: NSDraggingSource {
     }
 
     func startDrag(index: Int) {
+        finishLanding()
         let floating = Tile(pager.items[index], library: library, metrics: pager.metrics, index: index)
+        let center = pager.metrics.center(index)
+        let offset = down.map { CGPoint(x: center.x - $0.point.x, y: center.y - $0.point.y) } ?? .zero
         dragging = DragState(tile: floating, source: Location(folder, pager.page),
                              index: index, snapshot: library)
+        dragging?.last = center
         endPress()
+        pager.current[index].isHidden = true
         addSubview(floating)
         floating.alphaValue = 0.91
-        Motion.zoom(floating, from: 0.90, duration: 0.13)
+        Motion.zoom(floating, from: 0.94, offset: offset, duration: 0.13, pivot: floating.iconCenter)
     }
 
     func preview(_ point: CGPoint) {
@@ -232,7 +248,6 @@ extension Board: NSDraggingSource {
                 }
                 return
             }
-            group.alphaValue = 1
             closeFolder()
             drag.appendPage = false
         }
@@ -276,7 +291,7 @@ extension Board: NSDraggingSource {
                 self.preview(drag.last)
             }
         } else if let id = drag.target, library.folders[id] != nil {
-            drag.schedule("folder-" + id, wait: 0.68) { [weak self, weak drag] in
+            drag.schedule("folder-" + id, wait: 0.55) { [weak self, weak drag] in
                 guard let self, let drag, drag === self.dragging else { return }
                 self.openFolder(id)
                 drag.preview = nil
@@ -305,14 +320,13 @@ extension Board: NSDraggingSource {
             }
             let frame = pager.tileFrame(slot, page: pager.page)
             guard tile.frame != frame else { continue }
-            tile.makeRoom(in: frame, pitch: metrics.pitchX, at: time, delay: gap == nil ? 0 : 0.065)
+            tile.makeRoom(in: frame, pitch: metrics.pitchX, at: time, delay: gap == nil ? 0 : 0.045)
         }
     }
 
     private func leaveHoveredFolder(_ drag: DragState) {
         drag.schedule(nil)
         drag.appendPage = false
-        group.alphaValue = 1
         closeFolder()
         preview(drag.last)
     }
@@ -324,43 +338,86 @@ extension Board: NSDraggingSource {
         var layout = library
         let target = drag.target
         let location = Location(folder, drag.appendPage ? pager.count : pager.page)
-        let create = !drag.appendPage && target.flatMap { library.applications[$0] } != nil
-        var created: String?
+        let origin = home.current.first { $0.id == target }.map { tile in
+            if let visible = tile.layer?.presentation(), let board = layer?.presentation() {
+                return visible.convert(tile.iconCenter, to: board)
+            }
+            return tile.convert(tile.iconCenter, to: self)
+        }
+        var newFolder: String?
         if !drag.appendPage, let target {
-            created = layout.group(drag.id, with: target)
+            let grouped = layout.group(drag.id, with: target)
+            if library.applications[target] != nil { newFolder = grouped }
         } else {
             layout.move(drag.id, to: location, index: drag.appendPage ? 0 : drag.insert)
         }
+        guard let result = layout.location(of: drag.id) else { cancelDrag(); return }
         drag.timer?.cancel()
-        drag.floating.removeFromSuperview()
+        // Keep dragging set during the synchronous model notification. A
+        // normal reload would discard both strips and cut the panel short.
+        if layout != library { model.apply(layout) }
         dragging = nil
         pager.alphaValue = 1
-        let result = layout.location(of: drag.id)
-        // Applying the layout rebuilds the grid's tiles. Transfer their
-        // in-flight moves by ID so mouseUp doesn't cut the animation short.
-        let settling = target == nil && result == location
-            && !drag.awaitingFolderEntry && !drag.appendPage && Motion.enabled
-        var shifts = [String: CAAnimation]()
-        if settling {
-            for tile in pager.current { shifts[tile.id] = tile.layer?.animation(forKey: Tile.insertionKey) }
-        }
-        if layout != library { model.apply(layout) } else { reload() }
-        if create, let created {
-            openFolder(created)
+        layoutDrop(drag.id, at: result)
+        if let newFolder {
+            openFolder(newFolder, from: origin)
             folderName.selectText(nil)
-        } else if let result, result.folder == folder {
-            turn(result.page, animated: false)
-            if settling {
-                for (index, tile) in pager.current.enumerated() {
-                    if let move = shifts[tile.id] {
-                        tile.layer?.add(move, forKey: Tile.insertionKey)
-                    } else if tile.id == drag.id {
-                        let center = pager.metrics.center(index)
-                        let offset = CGPoint(x: drag.last.x - center.x, y: drag.last.y - center.y)
-                        Motion.zoom(tile, from: 1, offset: offset, duration: 0.16)
-                    }
-                }
-            }
+        }
+        land(drag, on: result.folder == folder ? drag.id : result.folder, origin: origin)
+    }
+
+    // Keep the floating icon independent of any opening panel. Only its
+    // destination is hidden during the handoff.
+    private func land(_ drag: DragState, on id: String?, origin: CGPoint? = nil) {
+        let floating = drag.floating
+        guard Motion.enabled, let tile = pager.current.first(where: { $0.id == id }) else {
+            floating.removeFromSuperview()
+            return
+        }
+        let miniature = tile.id != drag.id
+        let index = tile.previewIDs.firstIndex(of: drag.id)
+        // Beyond the nine visible miniatures, dissolve into the folder.
+        let rect = miniature ? tile.miniRect(index ?? 4) : tile.iconRect
+        let scale = rect.width / floating.iconRect.width
+        let offset: CGPoint
+        let duration: Double
+        landing = (floating, tile)
+        if miniature {
+            let origin = origin ?? tile.convert(tile.iconCenter, to: self)
+            // Travel with the folder if closing the gap moves it to a
+            // different column or wraps it around a row boundary.
+            let start = CGPoint(x: tile.iconCenter.x + drag.last.x - origin.x,
+                                y: tile.iconCenter.y + drag.last.y - origin.y)
+            tile.addSubview(floating)
+            floating.setFrameOrigin(CGPoint(x: start.x - floating.iconCenter.x, y: start.y - floating.iconCenter.y))
+            offset = CGPoint(x: rect.midX - start.x, y: rect.midY - start.y)
+            duration = 0.22
+            tile.updatePreview(library, excluding: drag.id)
+        } else {
+            tile.alphaValue = 0
+            let end = tile.convert(rect, to: self)
+            offset = CGPoint(x: end.midX - drag.last.x, y: end.midY - drag.last.y)
+            let distance = min(1, hypot(offset.x, offset.y) / (pager.metrics.pitchX * 2))
+            duration = group.layer?.animation(forKey: "zoom") != nil ? 0.26 : 0.14 + 0.10 * sqrt(distance)
+        }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak floating] in
+            guard let self, self.landing?.floating === floating else { return }
+            self.finishLanding()
+        }
+        Motion.zoom(floating, from: 1, to: scale, destination: offset, duration: duration,
+                    pivot: floating.iconCenter)
+        if miniature && index == nil { Motion.fade(floating, visible: false, duration: duration) }
+        CATransaction.commit()
+    }
+
+    func finishLanding() {
+        guard let landing else { return }
+        self.landing = nil
+        landing.floating.removeFromSuperview()
+        landing.destination.alphaValue = 1
+        if landing.destination.id != landing.floating.id {
+            landing.destination.updatePreview(library)
         }
     }
 
