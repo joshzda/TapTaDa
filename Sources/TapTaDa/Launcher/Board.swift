@@ -23,6 +23,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
     private(set) var screenInsets = NSEdgeInsets()
     private var renderedQuery = ""
     private var generation = 0
+    private var folderTransition = 0
     private var hasLayout = false
     private var renaming = false
     private var pinch: CGFloat = 0
@@ -33,6 +34,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
     var editing = false { didSet { if oldValue != editing { updateEditing() } } }
     var optionHeld = false { didSet { if oldValue != optionHeld { updateEditing() } } }
     var dragging: DragState?
+    var landing: (floating: Tile, destination: Tile)?
     var backgroundPress: BackgroundPress?
     var longPress: DispatchWorkItem?
     var down: (index: Int, point: CGPoint)?
@@ -129,6 +131,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
 
     func reload() {
         guard hasLayout, dragging == nil else { return }
+        finishLanding()
         endPress()
         let metrics = GridMetrics(size: bounds.size, insets: screenInsets, grid: library.grid)
         grid.configure(library.pages, at: grid.page, metrics: metrics, library: library)
@@ -140,7 +143,8 @@ final class Board: Canvas, NSSearchFieldDelegate {
         message.frame = CGRect(x: 0, y: bounds.midY - 16, width: bounds.width, height: 34)
         if let folder, library.folders[folder] == nil { self.folder = nil }
         displayQuery()
-        layoutFolder(page: group.page)
+        configureFolder(page: group.page)
+        transitionFolder()
         updateEditing()
     }
 
@@ -158,39 +162,37 @@ final class Board: Canvas, NSSearchFieldDelegate {
         message.stringValue = !model.ready ? "正在读取应用…" : (active ? "未找到结果" : "没有可显示的应用")
     }
 
-    func layoutFolder(page: Int) {
-        let inside = folder != nil
-        group.layer?.removeAnimation(forKey: "zoom")
-        group.alphaValue = 1
-        folderName.alphaValue = 1
-        group.isHidden = !inside
-        folderName.isHidden = !inside
-        home.isHidden = inside
-        search.isHidden = inside
-        settingsButton.isHidden = inside
-        if let folder, let container = library.folders[folder] {
-            var largest = container.pages.map(\.count).max() ?? 1
-            // Reserve the incoming icon's slot before the opening animation,
-            // so a full row can shift without clipping its last icon.
-            if let drag = dragging, drag.source.folder != folder {
-                largest = min(library.grid.capacity, largest + 1)
-            }
-            let columns = library.grid.columns
-            let rows = max(1, (largest + columns - 1) / columns)
-            let metrics = GridMetrics(size: bounds.size, insets: screenInsets, grid: library.grid,
-                                      folderRows: rows, folderPaged: container.pages.count > 1)
-            group.configure(container.pages, at: page, metrics: metrics, library: library)
-            if !renaming { folderName.stringValue = container.name }
-            let width = min(metrics.folderBox.width, max(300, folderName.intrinsicContentSize.width + 60))
-            let top = metrics.folderBox.minY
-            folderName.frame = CGRect(x: metrics.centerX - width / 2, y: max(4, top - 65), width: width, height: 46)
-        } else {
-            group.reset()
+    private func configureFolder(page: Int, dropping: String? = nil) {
+        guard let folder, let container = library.folders[folder] else { return }
+        var largest = container.pages.map(\.count).max() ?? 1
+        // Reserve the incoming icon's slot before the opening animation,
+        // so a full row can shift without clipping its last icon.
+        if let drag = dragging, drag.source.folder != folder {
+            largest = min(library.grid.capacity, largest + 1)
         }
+        let columns = library.grid.columns
+        let rows = max(1, (largest + columns - 1) / columns)
+        let metrics = GridMetrics(size: bounds.size, insets: screenInsets, grid: library.grid,
+                                  folderRows: rows, folderPaged: container.pages.count > 1)
+        group.configure(container.pages, at: page, metrics: metrics, library: library, dropping: dropping)
+        if !renaming { folderName.stringValue = container.name }
+        let width = min(metrics.folderBox.width, max(300, folderName.intrinsicContentSize.width + 60))
+        let top = metrics.folderBox.minY
+        folderName.frame = CGRect(x: metrics.centerX - width / 2, y: max(4, top - 65), width: width, height: 46)
+    }
+
+    // A drop may arrive while the folder is still opening or closing.
+    // Update the strip without touching the panel's transform or opacity.
+    func layoutDrop(_ id: String, at result: Location) {
+        let page = result.folder.flatMap { library.location(of: $0)?.page } ?? result.page
+        grid.configure(library.pages, at: page, metrics: grid.metrics, library: library, dropping: id)
+        configureFolder(page: result.page, dropping: id)
         updateDots()
+        updateEditing()
     }
 
     func reset() {
+        finishLanding()
         cancelDrag()
         editing = false
         optionHeld = false
@@ -218,6 +220,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
     }
 
     func turn(_ next: Int, animated: Bool = true) {
+        finishLanding()
         if dragging == nil { endPress() }
         if selected != nil { selected = nil }
         let arranging = editing || optionHeld
@@ -238,51 +241,75 @@ final class Board: Canvas, NSSearchFieldDelegate {
         }
     }
 
-    func openFolder(_ id: String) {
+    func openFolder(_ id: String, from origin: CGPoint? = nil) {
         guard library.folders[id] != nil else { return }
+        finishLanding()
         home.cancelGesture()
         window?.makeFirstResponder(self)
-        let source = home.items.firstIndex(of: id).map { home.metrics.center($0) }
+        let source = origin ?? home.items.firstIndex(of: id).map { home.metrics.center($0) }
         selected = nil
         folder = id
-        layoutFolder(page: 0)
+        configureFolder(page: 0)
+        if let drag = dragging {
+            group.current.first { $0.id == drag.id }?.isHidden = true
+        }
+        transitionFolder(at: source)
         updateEditing()
-        let mid = CGPoint(x: group.frame.midX, y: group.frame.midY)
-        let from = source ?? mid
-        Motion.zoom(group, from: 0.16, offset: CGPoint(x: from.x - mid.x, y: from.y - mid.y))
-        group.alphaValue = 0.2
-        folderName.alphaValue = 0
-        Motion.animate(0.20) { self.folderName.alphaValue = 1; self.group.alphaValue = 1 }
     }
 
     func closeFolder(animated: Bool = true) {
         guard let folder else { return }
+        finishLanding()
         if renaming { window?.makeFirstResponder(self) }
         group.cancelGesture()
         let index = home.items.firstIndex(of: folder)
         let focus = selected != nil ? index : nil
         self.folder = nil
-        if animated, Motion.enabled, let index {
-            let dest = home.metrics.center(index)
-            let offset = CGPoint(x: dest.x - group.frame.midX, y: dest.y - group.frame.midY)
-            home.isHidden = false
-            search.isHidden = false
-            settingsButton.isHidden = false
-            updateDots()
-            Motion.zoom(home, from: 0.94, duration: 0.18)
-            Motion.zoom(group, from: 1, to: 0.14, destination: offset, duration: 0.18)
-            Motion.animate(0.17) {
-                self.folderName.alphaValue = 0
-                self.group.alphaValue = 0
-            } finished: { [weak self] in
-                guard let self, self.folder == nil, self.group.alphaValue == 0 else { return }
-                self.layoutFolder(page: 0)
-            }
-        } else {
-            layoutFolder(page: 0)
+        if let drag = dragging, drag.source.folder == folder, let index {
+            home.current[index].updatePreview(library, excluding: drag.id)
         }
+        transitionFolder(at: animated ? index.map { home.metrics.center($0) } : nil)
         selected = focus
         updateEditing()
+    }
+
+    private func transitionFolder(at icon: CGPoint? = nil) {
+        folderTransition &+= 1
+        let sequence = folderTransition
+        let opening = folder != nil
+        group.alphaValue = 1
+        search.isHidden = opening
+        settingsButton.isHidden = opening
+        updateDots()
+
+        // Keep both grids mounted through the crossfade. An interrupted
+        // transition starts from the visible pose and owns its own cleanup.
+        let finish = { [weak self] in
+            guard let self, self.folderTransition == sequence else { return }
+            self.group.isHidden = !opening
+            self.folderName.isHidden = !opening
+            self.grid.isHidden = opening || self.searching
+            self.group.layer?.removeAnimation(forKey: "zoom")
+            for view in [self.grid, self.group, self.folderName] {
+                view.layer?.removeAnimation(forKey: "fade")
+            }
+            if !opening { self.group.reset() }
+        }
+        guard let icon, Motion.enabled else { finish(); return }
+        grid.isHidden = false
+        group.isHidden = false
+        folderName.isHidden = false
+        let offset = CGPoint(x: icon.x - group.frame.midX, y: icon.y - group.frame.midY)
+        let scale = min(0.24, grid.metrics.icon / group.frame.width)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(finish)
+        Motion.zoom(group, from: opening ? scale : 1, to: opening ? 1 : scale,
+                    offset: opening ? offset : .zero, destination: opening ? .zero : offset,
+                    duration: opening ? 0.26 : 0.23)
+        Motion.fade(grid, visible: !opening, duration: 0.18)
+        Motion.fade(group, visible: opening, duration: opening ? 0.15 : 0.22)
+        Motion.fade(folderName, visible: opening, duration: 0.16)
+        CATransaction.commit()
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
@@ -305,6 +332,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
 
     func updateSearch() {
         guard hasLayout, dragging == nil else { return }
+        finishLanding()
         if editing { editing = false }
         if down != nil || backgroundPress != nil { endPress() }
         if selected != nil { selected = nil }
@@ -334,7 +362,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
     }
 
     func escape() {
-        if dragging != nil { cancelDrag() }
+        if dragging != nil { cancelDrag(animated: true) }
         else if backgroundPress != nil { endPress() }
         else if editing { editing = false }
         else if searching { clearSearch() }
@@ -406,6 +434,7 @@ final class Board: Canvas, NSSearchFieldDelegate {
 
     override func scrollWheel(with event: NSEvent) {
         guard dragging == nil, backgroundPress == nil, down == nil else { return }
+        if pager.count > 1, event.momentumPhase.isEmpty { finishLanding() }
         let current = pager
         current.wheel(event) { [weak self, weak current] next in
             guard let self, current === self.pager else { return }
@@ -430,8 +459,8 @@ final class Board: Canvas, NSSearchFieldDelegate {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if hit === dots || hit === settingsButton || hit === folderName || hit.isDescendant(of: search)
-            || hit.isDescendant(of: folderName) { return hit }
+        if hit === dots || hit === settingsButton || hit.isDescendant(of: search) { return hit }
+        if folder != nil, hit === folderName || hit.isDescendant(of: folderName) { return hit }
         return self
     }
 }

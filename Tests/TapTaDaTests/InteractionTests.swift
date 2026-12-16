@@ -56,6 +56,31 @@ final class InteractionTests: XCTestCase {
         }
     }
 
+    @MainActor func testReorderingPreservesPinyinAndUpdatesSearchTiesDuringIndexing() {
+        let model = LibraryController()
+        var data = Library()
+        data.reconcile([app("a", name: "微信甲"), app("b", name: "微信乙")])
+        let indexed = expectation(description: "Pinyin index ready")
+        model.indexed = { indexed.fulfill() }
+        model.apply(data, save: false)
+        data.move("b", to: Location(), index: 0)
+        model.apply(data, save: false)
+        XCTAssertEqual(model.index.matches("微信"), ["b", "a"])
+        wait(for: [indexed], timeout: 3)
+        model.indexed = nil
+        XCTAssertEqual(model.index.matches("wx"), ["b", "a"])
+        data.group("b", with: "a")
+        model.apply(data, save: false)
+        XCTAssertEqual(model.index.matches("wx"), ["a", "b"])
+        data.hide("a")
+        model.apply(data, save: false)
+        XCTAssertEqual(model.index.matches("微信"), ["b"])
+        data.applications["b"]?.name = "工具"
+        model.apply(data, save: false)
+        XCTAssertEqual(model.index.matches("工具"), ["b"])
+        XCTAssertTrue(model.index.matches("微信").isEmpty)
+    }
+
     func testSearchMatchOrderAndHidden() {
         var library = Library()
         library.reconcile([
