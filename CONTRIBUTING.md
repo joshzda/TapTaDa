@@ -24,6 +24,17 @@ swift test
 | [Tests](Tests/TapTaDaTests) | XCTest 用例、模拟数据和可选的本机测试 |
 | [Resources](Resources) 和 [Scripts](Scripts) | 版本元数据、图标生成与应用打包 |
 
+### 本机开发签名
+
+在 Xcode 的 Settings → Accounts 中登录 Apple 账号，免费账号可使用 Personal Team。通过 Xcode 自动签名或 Manage Certificates 创建 Apple Development 证书。证书和私钥留在本机钥匙串，仓库和 CI 均无需个人凭据。
+
+- `./Scripts/build.sh` 默认自动选择唯一有效的 Apple Development 签名身份。无开发证书时，首次构建可使用 Ad Hoc。自动更新已有开发签名的应用时，如果证书失效或团队变化，脚本会保留原应用并报错。
+- `TAPTADA_SIGNING_IDENTITY=development ./Scripts/build.sh` 强制要求有效的开发签名。
+- 有多个开发身份时，用 `security find-identity -v -p codesigning` 查找对应的 SHA-1 指纹，在本机通过 `TAPTADA_SIGNING_IDENTITY` 指定。不要将个人账号或证书信息写入项目文件。
+- 在干净的检出目录中，`TAPTADA_SIGNING_IDENTITY=- ./Scripts/build.sh` 可显式使用 Ad Hoc，适用于不持有私钥的 CI。
+
+当前 macOS 应用没有使用需要授权描述文件的受限权限。开发证书到期后请在 Xcode 中使用原团队续签，并保持应用标识 `com.joshzda.taptada` 不变。开发签名用于本机开发和测试，对外分发安装包需要另外规划 Developer ID 签名和公证。
+
 ### 本机专项测试
 
 默认测试跳过依赖本机环境的采样。以下命令可按需单独运行，部分测试需要已有存档和可用显示器。预览包含应用列表、图标和壁纸，输出请留在 `.build/` 内。翻页采样需要 macOS 14 或更高版本，并且存档中至少有两页应用。
@@ -50,7 +61,9 @@ TAPTADA_PREVIEWS="$PWD/.build/previews" swift test -c release --filter 'RenderTe
 
 ## 版本规则
 
-`Resources/Info.plist` 是版本信息的唯一来源。正式版本从 `1.0.0` 开始。维护者发布时更新版本，普通代码或文档 PR 无需单独改号。
+`Resources/Info.plist` 是版本信息的唯一来源。正式版本从 `1.0.0` 开始，只有维护者明确要求发布时才调整正式版本号。开发、测试、打包和普通 PR 均保留当前正式版本号。
+
+开发阶段可单独递增 `TapTaDaBeta` 整数，例如从 `1.0.0 beta 1` 到 `1.0.0 beta 2`。设置和“关于 TapTaDa”都会显示 beta 序号。首次正式发布时移除 `TapTaDaBeta`，保留 `1.0.0`，后续发布遵循下表。
 
 | 变更 | 对外版本 `CFBundleShortVersionString` |
 | --- | --- |

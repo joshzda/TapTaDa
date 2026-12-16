@@ -119,6 +119,48 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(storage.load(), original)
     }
 
+    func testExistingUnreadableArchiveNeverBecomesAFreshLayout() throws {
+        let storage = try scratch()
+        defer { try? FileManager.default.removeItem(at: storage.directory) }
+        let unknown = Data("unsupported layout".utf8)
+        for file in [storage.original, storage.previous, storage.current] {
+            try unknown.write(to: file)
+            XCTAssertThrowsError(try storage.initial())
+            XCTAssertEqual(try Data(contentsOf: file), unknown)
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
+    func testUpgradeReusesExistingLayoutIncludingFoldersGridAndHiddenApplications() throws {
+        let root = try scratch().directory
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = LayoutStorage(directory: root.appendingPathComponent("TapTaDa", isDirectory: true))
+        var library = sample(85)
+        try old.save(library, originalSnapshot: true)
+        _ = try XCTUnwrap(library.group("a0", with: "a2", name: "开发"))
+        library.hide("a3")
+        library.resizeGrid(GridSize(columns: 6, rows: 4))
+        try old.save(library)
+        let files = [old.current, old.previous, old.original]
+        let before = try files.map { try Data(contentsOf: $0) }
+        for _ in 0..<2 {
+            LayoutStorage.migrateLegacyArchive(in: root)
+            let store = LayoutStorage.defaultStore(in: root)
+            XCTAssertEqual(try store.initial(), library)
+            XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
+        }
+    }
+
+    func testLauncherAndBothPredecessorsAreExcludedFromScan() throws {
+        let directory = try scratch().directory
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let identifiers = ["com.joshzda.taptada", "local.taptada.launcher", "local.plano.launcher"]
+        let known = Dictionary(uniqueKeysWithValues: (identifiers + ["other"]).map {
+            ($0, Application(id: $0, name: $0, path: directory.path))
+        })
+        XCTAssertEqual(Catalog.scan(known: known, roots: []).map(\.id), ["other"])
+    }
+
     func testNoDatabaseCatalogUsesUtilitiesFolderAndNoHelpers() {
         let apps = [app("com.apple.Safari"), app("third"),
                     Application(id: "com.apple.Terminal", name: "终端", path: "/System/Applications/Utilities/Terminal.app")]

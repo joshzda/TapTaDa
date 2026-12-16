@@ -24,7 +24,7 @@ cd TapTaDa
 open dist/macOS/TapTaDa.app
 ```
 
-构建脚本会生成适用于当前架构的应用包，使用本地临时签名，未经 Developer ID 签名和公证。要长期使用，可退出后将 `dist/macOS/TapTaDa.app` 复制到“应用程序”，再设置程序坞图标或登录时启动。
+构建脚本生成当前架构的应用包。本机有唯一可用的 Apple Development 身份时会自动签名，没有证书时首次构建使用临时签名。详见[本机开发签名](CONTRIBUTING.md#本机开发签名)。本地构建未经 Developer ID 签名和公证。要长期使用，可退出后将 `dist/macOS/TapTaDa.app` 复制到“应用程序”，再设置程序坞图标或登录时启动。
 
 ## 常用操作
 

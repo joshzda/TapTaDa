@@ -3,9 +3,7 @@ import TapTaDaCore
 
 if Bundle.main.bundleIdentifier == Catalog.selfID {
     LayoutStorage.migrateLegacyArchive()
-    if let settings = UserDefaults.standard.persistentDomain(forName: Catalog.legacyID) {
-        LauncherOptions.importLegacySettings(settings, into: .standard)
-    }
+    LauncherOptions.migrateSettings(into: .standard)
 }
 
 let application = NSApplication.shared

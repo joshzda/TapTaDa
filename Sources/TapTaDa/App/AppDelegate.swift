@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dismiss(animated: false, hide: false)
             NSApp.unhide(nil)
             NSApp.activate(ignoringOtherApps: true)
-            NSApp.orderFrontStandardAboutPanel(nil)
+            NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: AppVersion.current])
         case .quit: NSApp.terminate(nil)
         }
     }

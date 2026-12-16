@@ -39,7 +39,7 @@ final class Preferences: NSObject, NSToolbarDelegate, NSWindowDelegate {
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
 
     init(model: LibraryController, shortcut: Shortcut, corner: HotCorner,
-         version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) {
+         version: String = AppVersion.current) {
         self.model = model
         self.shortcut = shortcut
         self.corner = corner
@@ -63,7 +63,7 @@ final class Preferences: NSObject, NSToolbarDelegate, NSWindowDelegate {
                 page.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22)
             ])
         }
-        versionLabel.stringValue = "TapTaDa \(version ?? "开发版")"
+        versionLabel.stringValue = "TapTaDa \(version)"
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.textColor = .secondaryLabelColor
         versionLabel.translatesAutoresizingMaskIntoConstraints = false

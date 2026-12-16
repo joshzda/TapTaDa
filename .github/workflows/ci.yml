@@ -35,6 +35,8 @@ jobs:
       - name: Run the default test suite
         run: swift test
       - name: Build and verify the local app bundle
+        env:
+          TAPTADA_SIGNING_IDENTITY: '-'
         run: |
           Scripts/build.sh
           cmp Resources/Info.plist dist/macOS/TapTaDa.app/Contents/Info.plist
