@@ -13,6 +13,16 @@ A native macOS app launcher with paged grids, drag-and-drop folders, and Pinyin 
 - **拖动整理** 轻扫触控板或拖动空白处翻页。拖着应用停在文件夹上方，等文件夹展开后再放到指定位置。
 - **按习惯唤出** 支持全局快捷键、程序坞、菜单栏和触发角。网格大小、显示器和动画速度都可调整。
 
+## 从安装包运行
+
+有可用版本时，在 [GitHub Releases](https://github.com/joshzda/TapTaDa/releases) 下载同一版本的 `.dmg` 和 `.dmg.sha256`，放在同一个文件夹中。安装包支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。在该文件夹中核对下载文件，以下以 `1.0.0` 为例。
+
+```sh
+shasum -a 256 -c TapTaDa-1.0.0.dmg.sha256
+```
+
+看到 `OK` 后打开 DMG，将 TapTaDa 拖到“应用程序”。校验值用于检查文件完整性。应用使用 Ad Hoc 临时签名，未经 Developer ID 签名或 Apple 公证，macOS 首次打开时可能会拦截。请只安装来源可信的文件。
+
 ## 从源码运行
 
 需要 macOS 13 或更高版本、Swift 5.10 或更高版本，以及包含 macOS SDK 的 Xcode 或命令行工具。项目使用 Swift Package Manager 和系统框架，无第三方 Swift 包依赖。

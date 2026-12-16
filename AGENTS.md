@@ -20,6 +20,14 @@
 ## 版本和协作
 
 - 版本只维护在 `Resources/Info.plist`。正式版本从 `1.0.0` 开始。只有用户明确要求发布时，才能更改 `CFBundleShortVersionString` 或移除 beta 标记。开发、测试、打包和提交代码都不代表发布。
-- 开发阶段可单独递增 `TapTaDaBeta` 正整数序号，例如 `1.0.0 beta 1` → `1.0.0 beta 2`。重复构建无需改号。`CFBundleVersion` 是独立的内部构建号。
+- 开发阶段可单独递增 `TapTaDaBeta` 正整数序号，例如 `1.0.0 beta 1` → `1.0.0 beta 2`。仅在用户要求调整 beta 时改号，日常构建保持版本、beta 序号和构建号不变。`CFBundleVersion` 是独立的内部构建号。
 - 首次正式发布保留 `1.0.0`，移除 `TapTaDaBeta`。以后在明确发布时，小修复、样式或动效微调只增加第三位，较大的功能或交互调整增加第二位并将第三位归零。
 - GitHub 操作优先使用 `gh`。PR 交由人工审核。不得代为批准、自动合并或绕过审核。人工审核通过且维护者明确授权后方可合并。
+
+## DMG 与 GitHub Releases
+
+- 只有用户明确要求发布后，才能创建或推送版本标签、创建或发布 Release（包括草稿和预发行版）。推送代码、创建 PR、审核或合并均不代表发布授权。
+- [常规 CI](.github/workflows/ci.yml) 只测试和验证应用包。[发布流程](.github/workflows/release.yml) 只监听 `release.published`，包括正式版和预发行版。提交、PR、单独推送标签、保存草稿和编辑说明都不会触发打包。不要增加手动或定时发布入口。
+- 发布前核对标签指向包含发布流程且经过审核的提交。标签、Release 类型和 `Resources/Info.plist` 必须一致，例如 `v1.0.0-beta.1` 对应预发行版，`v1.0.0` 对应无 beta 标记的正式版。脚本只读版本信息。
+- 本机沿用 Apple Development。发布用 [Scripts/package-release.sh](Scripts/package-release.sh) 单独构建 arm64 和 x86_64 通用应用，强制 Ad Hoc 签名，不导出开发证书、私钥或团队信息。不要将安装包标为已公证。
+- 构建任务只读仓库。仅上传任务可以写入已发布的 Release，附件限于 `TapTaDa-<版本>.dmg` 和同名 `.dmg.sha256`。失败时先查明原因，优先重跑失败任务，不覆盖已有附件。详见[发布和校验](CONTRIBUTING.md#发布和校验)。

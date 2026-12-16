@@ -33,7 +33,7 @@ swift test
 - 有多个开发身份时，用 `security find-identity -v -p codesigning` 查找对应的 SHA-1 指纹，在本机通过 `TAPTADA_SIGNING_IDENTITY` 指定。不要将个人账号或证书信息写入项目文件。
 - 在干净的检出目录中，`TAPTADA_SIGNING_IDENTITY=- ./Scripts/build.sh` 可显式使用 Ad Hoc，适用于不持有私钥的 CI。
 
-当前 macOS 应用没有使用需要授权描述文件的受限权限。开发证书到期后请在 Xcode 中使用原团队续签，并保持应用标识 `com.joshzda.taptada` 不变。开发签名用于本机开发和测试，对外分发安装包需要另外规划 Developer ID 签名和公证。
+当前 macOS 应用没有使用需要授权描述文件的受限权限。开发证书到期后请在 Xcode 中使用原团队续签，并保持应用标识 `com.joshzda.taptada` 不变。开发签名只用于本机开发和测试。GitHub 上的安装包使用独立的临时签名。
 
 ### 本机专项测试
 
@@ -57,7 +57,7 @@ TAPTADA_PREVIEWS="$PWD/.build/previews" swift test -c release --filter 'RenderTe
 1. 从最新的 `main` 建立分支。较大的交互改动建议先在 Issue 里对齐使用场景。
 2. 尽量让一次提交只解决一个问题，按需补上回归测试和文档。请使用模拟数据，保留旧布局的读取兼容性。
 3. 只暂存相关文件，用 `git diff --cached --check` 和 `git diff --cached` 检查改动。不要上传真实存档、系统数据库、签名文件、构建产物或未脱敏的录屏。
-4. 在 PR 中写明变更原因、验证方法和已知限制。CI 会在 macOS 上执行默认测试和打包校验。所有 PR 都需人工审核后再由维护者决定是否合并。
+4. 在 PR 中写明变更原因、验证方法和已知限制。CI 会在 macOS 上执行默认测试和 `.app` 校验，不生成 DMG。所有 PR 都需人工审核后再由维护者决定是否合并。
 
 ## 版本规则
 
@@ -71,3 +71,18 @@ TAPTADA_PREVIEWS="$PWD/.build/previews" swift test -c release --filter 'RenderTe
 | 较大的功能或交互调整 | 第二位加一，第三位归零，如 `1.0.1` → `1.1.0` |
 
 内部构建号 `CFBundleVersion` 在每次发布时独立递增。发布前核对设置页脚和“关于 TapTaDa”中的版本，确认构建产物与个人数据都没有进入源码仓库。
+
+## 发布和校验
+
+发布需单独获得维护者明确授权。确认目标提交已通过审核、合入 `main`，并且包含[发布工作流](.github/workflows/release.yml)。在 GitHub 网页或本机 `gh` 中发布 Release 后，GitHub Actions 才会开始打包。仅推送标签或保存草稿不会打包。请给附件生成预留几分钟。
+
+| 版本示例 | 推荐标签 | GitHub 类型 | 生成文件 |
+| --- | --- | --- | --- |
+| `1.0.0 beta 1` | `v1.0.0-beta.1` | Pre-release | `TapTaDa-1.0.0-beta.1.dmg` 和对应的 `.sha256` |
+| `1.0.0` | `v1.0.0` | Release | `TapTaDa-1.0.0.dmg` 和对应的 `.sha256` |
+
+工作流对标签指向的提交执行 `swift test`，然后校验标签和版本，构建同时支持 Apple Silicon 和 Intel 的应用，验证临时签名、磁盘映像和 SHA-256。上传任务再次核对 Release、提交和文件摘要，只补齐缺失的附件。若上传中断，请在临时构建产物保留的 3 天内重跑失败任务。遇到同名但内容不同的文件时会停止，请先人工检查。
+
+如需在本机验证打包，可在包含对应版本的干净检出中运行 `./Scripts/package-release.sh v1.0.0-beta.1 true`。两个参数分别是待核对的标签文本和是否为预发行版。脚本只写入本机构建目录和 `dist/release/`，不会创建 Git 标签、上传文件或替换 `dist/macOS/` 中的应用。
+
+此流程依赖[发布事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)和发布后添加附件的能力。其他工作流用默认 `GITHUB_TOKEN` 创建的 Release 通常不会触发后续工作流。若启用[不可变发布](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)，需先改为发布前添加附件的流程。

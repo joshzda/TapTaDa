@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test and package
+    name: Test and verify app bundle
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -31,6 +31,7 @@ jobs:
           fi
           plutil -lint Resources/Info.plist
           bash -n Scripts/build.sh
+          bash -n Scripts/package-release.sh
           swift --version
       - name: Run the default test suite
         run: swift test

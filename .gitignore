@@ -13,6 +13,7 @@ xcuserdata/
 *.app/
 *.iconset/
 *.dmg
+*.dmg.sha256
 *.pkg
 *.zip
 *.tar.gz

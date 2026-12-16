@@ -6,6 +6,16 @@ fail() { echo "$*" >&2; exit 1; }
 
 # Keep signing credentials in the login keychain. Never guess between teams.
 requested="${TAPTADA_SIGNING_IDENTITY:-auto}"
+build_flags=(-c release)
+distribution=""
+if [[ $# -ne 0 ]]; then
+    [[ $# == 2 && "$1" == --distribution && -n "$2" ]] || fail "用法：Scripts/build.sh [--distribution 输出目录]"
+    distribution="$2"
+    [[ ! -e "$distribution" && ! -L "$distribution" ]] || fail "发布暂存目录已存在。"
+    requested="-"
+    build_flags+=(--arch arm64 --arch x86_64)
+fi
+
 identity="-"
 if [[ "$requested" != "-" ]]; then
     available="$(security find-identity -v -p codesigning |
@@ -26,19 +36,9 @@ if [[ "$requested" != "-" ]]; then
     fi
 fi
 
-entry="dist/TapTaDa.app"
-app="dist/macOS/TapTaDa.app"
-if [[ -d "$entry" && ! -L "$entry" && ! -e "$app" ]]; then
-    mkdir -p dist/macOS
-    mv "$entry" "$app"
-fi
-if [[ -e "$entry" || -L "$entry" ]]; then
-    [[ "$entry" -ef "$app" ]] || fail "检测到两个不同的应用入口，已保留原文件。请检查 $entry 和 $app。"
-fi
-
-swift build -c release
-output="$(swift build -c release --show-bin-path)"
-stage="$(mktemp -d .build/TapTaDa-package.XXXXXXXX)"
+swift build "${build_flags[@]}"
+output="$(swift build "${build_flags[@]}" --show-bin-path)"
+stage="${distribution:-$(mktemp -d .build/TapTaDa-package.XXXXXXXX)}"
 icons=".build/TapTaDa.iconset"
 bundle="$stage/TapTaDa.app"
 mkdir -p "$icons" "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
@@ -55,7 +55,22 @@ else
     echo "使用 Apple Development 签名。"
 fi
 codesign --force --sign "$identity" "$bundle"
-codesign --verify --strict "$bundle"
+codesign --verify --strict --all-architectures "$bundle"
+
+# A release is staged separately. Never replace the developer's signed app.
+if [[ -n "$distribution" ]]; then
+    exit 0
+fi
+
+entry="dist/TapTaDa.app"
+app="dist/macOS/TapTaDa.app"
+if [[ -d "$entry" && ! -L "$entry" && ! -e "$app" ]]; then
+    mkdir -p dist/macOS
+    mv "$entry" "$app"
+fi
+if [[ -e "$entry" || -L "$entry" ]]; then
+    [[ "$entry" -ef "$app" ]] || fail "检测到两个不同的应用入口，已保留原文件。请检查 $entry 和 $app。"
+fi
 
 # An expired or missing certificate must not silently downgrade an existing build.
 if [[ -e "$app/Contents/MacOS/TapTaDa" && "$requested" == auto ]]; then
