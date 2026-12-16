@@ -1,0 +1,43 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test and package
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check tracked files and metadata
+        run: |
+          git ls-files --cached --ignored --exclude-per-directory=.gitignore > "$RUNNER_TEMP/ignored-files"
+          if [[ -s "$RUNNER_TEMP/ignored-files" ]]; then
+            echo "::error::Remove ignored files from the Git index."
+            exit 1
+          fi
+          plutil -lint Resources/Info.plist
+          bash -n Scripts/build.sh
+          swift --version
+      - name: Run the default test suite
+        run: swift test
+      - name: Build and verify the local app bundle
+        run: |
+          Scripts/build.sh
+          cmp Resources/Info.plist dist/macOS/TapTaDa.app/Contents/Info.plist
+          test -x dist/macOS/TapTaDa.app/Contents/MacOS/TapTaDa
+          test -s dist/macOS/TapTaDa.app/Contents/Resources/TapTaDa.icns
+          git diff --exit-code
